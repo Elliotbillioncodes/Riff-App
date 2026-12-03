@@ -1,0 +1,6 @@
+{
+  "name": "Riff",
+  "description": "A daily speaking-practice gym. One 60-second unscripted rep a day with one actionable AI coaching fix.",
+  "requestFramePermissions": ["microphone", "camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

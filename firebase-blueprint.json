@@ -1,0 +1,229 @@
+{
+  "entities": {
+    "UserProfileDoc": {
+      "title": "User Profile & Speaking Ladder Progress",
+      "description": "Stores a speaker's non-PII progression across the 9-rung duration ladder, streak, and preferences.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "displayName": { "type": "string", "description": "Public or profile display label." },
+        "currentRung": { "type": "integer", "description": "Current active duration ladder rung (1-9)." },
+        "weanStage": { "type": "integer", "description": "Script Wean Mode stage (1-3)." },
+        "weanCleanReps": { "type": "integer", "description": "Clean reps at current wean stage." },
+        "streak": { "type": "integer", "description": "Current daily streak count." },
+        "longestStreak": { "type": "integer", "description": "Longest daily streak achieved." },
+        "lastRepDate": { "type": "string", "description": "YYYY-MM-DD of most recent rep." },
+        "reminderTime": { "type": "string", "description": "HH:MM daily practice reminder time." },
+        "cameraDefault": { "type": "boolean", "description": "Whether camera starts on during recording." },
+        "onboarded": { "type": "boolean", "description": "Whether onboarding is complete." },
+        "onboardingAnswers": { "type": "array", "description": "Selected practice goals." },
+        "ladderCounts": { "type": "array", "description": "Ordered 9-element list of clean reps per rung (1-9)." },
+        "unlockedMilestones": { "type": "array", "description": "List of unlocked streak milestone days." },
+        "celebratedMilestones": { "type": "array", "description": "List of acknowledged streak milestone days." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "currentRung",
+        "weanStage",
+        "weanCleanReps",
+        "streak",
+        "longestStreak",
+        "lastRepDate",
+        "reminderTime",
+        "cameraDefault",
+        "onboarded",
+        "onboardingAnswers",
+        "ladderCounts",
+        "unlockedMilestones",
+        "celebratedMilestones",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AccountPrivateDoc": {
+      "title": "Private User Account Metadata",
+      "description": "Owner-only PII record storing verified email address.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "email": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "updatedAt"]
+    },
+    "RepDoc": {
+      "title": "Speaking Rep Record",
+      "description": "Transcript, fluency metrics, and coach feedback for a single speaking rep.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "userId": { "type": "string" },
+        "promptText": { "type": "string" },
+        "transcript": { "type": "string" },
+        "durationSec": { "type": "integer" },
+        "targetDurationSec": { "type": "integer" },
+        "wordCount": { "type": "integer" },
+        "wpm": { "type": "integer" },
+        "fillerCount": { "type": "integer" },
+        "longestPauseSec": { "type": "number" },
+        "frameworkUsed": { "type": "string" },
+        "beatsHit": { "type": "array" },
+        "beatsMissed": { "type": "array" },
+        "coachFix": { "type": "string" },
+        "coachExample": { "type": "string" },
+        "fluencyScore": { "type": "integer" },
+        "targetFixId": { "type": "string" },
+        "fixApplied": { "type": "integer" },
+        "fixEvalNote": { "type": "string" },
+        "analysisStatus": { "type": "string" },
+        "analysisError": { "type": "string" },
+        "weanStageUsed": { "type": "integer" },
+        "completed": { "type": "boolean" },
+        "createdAtIso": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "userId",
+        "promptText",
+        "transcript",
+        "durationSec",
+        "targetDurationSec",
+        "wordCount",
+        "wpm",
+        "fillerCount",
+        "longestPauseSec",
+        "frameworkUsed",
+        "beatsHit",
+        "beatsMissed",
+        "coachFix",
+        "coachExample",
+        "fluencyScore",
+        "targetFixId",
+        "fixApplied",
+        "fixEvalNote",
+        "analysisStatus",
+        "analysisError",
+        "weanStageUsed",
+        "completed",
+        "createdAtIso",
+        "createdAt"
+      ]
+    },
+    "CoachFixDoc": {
+      "title": "Coach Fix Vault Item",
+      "description": "Saved coach feedback target for 15s/30s deliberate fix drills.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "userId": { "type": "string" },
+        "sourceRepId": { "type": "string" },
+        "promptText": { "type": "string" },
+        "coachFix": { "type": "string" },
+        "coachExample": { "type": "string" },
+        "frameworkUsed": { "type": "string" },
+        "practiceCount": { "type": "integer" },
+        "appliedCount": { "type": "integer" },
+        "lastPracticedAtIso": { "type": "string" },
+        "lastDrillDurationSec": { "type": "integer" },
+        "lastDrillApplied": { "type": "integer" },
+        "lastDrillFeedback": { "type": "string" },
+        "resolved": { "type": "boolean" },
+        "createdAtIso": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "userId",
+        "sourceRepId",
+        "promptText",
+        "coachFix",
+        "coachExample",
+        "frameworkUsed",
+        "practiceCount",
+        "appliedCount",
+        "lastPracticedAtIso",
+        "lastDrillDurationSec",
+        "lastDrillApplied",
+        "lastDrillFeedback",
+        "resolved",
+        "createdAtIso",
+        "createdAt"
+      ]
+    },
+    "IdeaDoc": {
+      "title": "Idea Inbox Item",
+      "description": "Speaker's raw note converted into a speaking prompt.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "userId": { "type": "string" },
+        "rawText": { "type": "string" },
+        "generatedPrompt": { "type": "string" },
+        "createdAtIso": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "rawText", "generatedPrompt", "createdAtIso", "createdAt"]
+    },
+    "ScriptDoc": {
+      "title": "Script Memorizer Item",
+      "description": "Speaker's script stored for blind recall and bullet cue training.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "content": { "type": "string" },
+        "wordCount": { "type": "integer" },
+        "estimatedDurationSec": { "type": "integer" },
+        "cueBullets": { "type": "array" },
+        "bestRecallPct": { "type": "integer" },
+        "attempts": { "type": "integer" },
+        "createdAtIso": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "userId",
+        "title",
+        "content",
+        "wordCount",
+        "estimatedDurationSec",
+        "cueBullets",
+        "bestRecallPct",
+        "attempts",
+        "createdAtIso",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfileDoc" },
+      "description": "Owner-only speaker progression, ladder rungs (1-9), and preferences."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/AccountPrivateDoc" },
+      "description": "Owner-only PII document holding verified email."
+    },
+    "/users/{userId}/reps/{repId}": {
+      "schema": { "$ref": "#/entities/RepDoc" },
+      "description": "Owner-only speaking rep history with fluency scores and coaching fixes."
+    },
+    "/users/{userId}/coachFixes/{fixId}": {
+      "schema": { "$ref": "#/entities/CoachFixDoc" },
+      "description": "Owner-only Coach Fixes Vault items for 15s/30s drills."
+    },
+    "/users/{userId}/ideas/{ideaId}": {
+      "schema": { "$ref": "#/entities/IdeaDoc" },
+      "description": "Owner-only Idea Inbox notes and prompts."
+    },
+    "/users/{userId}/scripts/{scriptId}": {
+      "schema": { "$ref": "#/entities/ScriptDoc" },
+      "description": "Owner-only memorized scripts and cue bullets."
+    }
+  }
+}

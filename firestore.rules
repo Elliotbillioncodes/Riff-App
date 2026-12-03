@@ -1,0 +1,449 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions (Auth, Identity & Validation)
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isAuthenticated() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isEmailVerified() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.matches('^[a-zA-Z0-9_-]{1,128}$');
+    }
+
+    function isNonEmptyString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isBoundedString(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    function isValidFramework(val) {
+      return val in ['prep', 'what_so_what', 'story_arc', 'pas'];
+    }
+
+    // ===============================================================
+    // Entity Validators
+    // ===============================================================
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+        'uid',
+        'displayName',
+        'currentRung',
+        'weanStage',
+        'weanCleanReps',
+        'streak',
+        'longestStreak',
+        'lastRepDate',
+        'reminderTime',
+        'cameraDefault',
+        'onboarded',
+        'onboardingAnswers',
+        'ladderCounts',
+        'unlockedMilestones',
+        'celebratedMilestones',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'uid',
+        'displayName',
+        'currentRung',
+        'weanStage',
+        'weanCleanReps',
+        'streak',
+        'longestStreak',
+        'lastRepDate',
+        'reminderTime',
+        'cameraDefault',
+        'onboarded',
+        'onboardingAnswers',
+        'ladderCounts',
+        'unlockedMilestones',
+        'celebratedMilestones',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.uid == userId &&
+      isBoundedString(data.displayName, 100) &&
+      data.currentRung is int && data.currentRung >= 1 && data.currentRung <= 9 &&
+      data.weanStage is int && data.weanStage >= 1 && data.weanStage <= 3 &&
+      data.weanCleanReps is int && data.weanCleanReps >= 0 && data.weanCleanReps <= 10000 &&
+      data.streak is int && data.streak >= 0 && data.streak <= 100000 &&
+      data.longestStreak is int && data.longestStreak >= 0 && data.longestStreak <= 100000 &&
+      isBoundedString(data.lastRepDate, 20) &&
+      isBoundedString(data.reminderTime, 10) &&
+      data.cameraDefault is bool &&
+      data.onboarded is bool &&
+      data.onboardingAnswers is list && data.onboardingAnswers.size() <= 10 &&
+      data.ladderCounts is list && data.ladderCounts.size() <= 9 &&
+      data.unlockedMilestones is list && data.unlockedMilestones.size() <= 12 &&
+      data.celebratedMilestones is list && data.celebratedMilestones.size() <= 12 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidAccountPrivate(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'updatedAt']) &&
+      data.keys().hasOnly(['uid', 'email', 'updatedAt']) &&
+      data.uid == userId &&
+      isBoundedString(data.email, 254) &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidRep(data, userId, repId) {
+      return data.keys().hasAll([
+        'id',
+        'userId',
+        'promptText',
+        'transcript',
+        'durationSec',
+        'targetDurationSec',
+        'wordCount',
+        'wpm',
+        'fillerCount',
+        'longestPauseSec',
+        'frameworkUsed',
+        'beatsHit',
+        'beatsMissed',
+        'coachFix',
+        'coachExample',
+        'fluencyScore',
+        'targetFixId',
+        'fixApplied',
+        'fixEvalNote',
+        'analysisStatus',
+        'analysisError',
+        'weanStageUsed',
+        'completed',
+        'createdAtIso',
+        'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id',
+        'userId',
+        'promptText',
+        'transcript',
+        'durationSec',
+        'targetDurationSec',
+        'wordCount',
+        'wpm',
+        'fillerCount',
+        'longestPauseSec',
+        'frameworkUsed',
+        'beatsHit',
+        'beatsMissed',
+        'coachFix',
+        'coachExample',
+        'fluencyScore',
+        'targetFixId',
+        'fixApplied',
+        'fixEvalNote',
+        'analysisStatus',
+        'analysisError',
+        'weanStageUsed',
+        'completed',
+        'createdAtIso',
+        'createdAt'
+      ]) &&
+      data.id == repId &&
+      data.userId == userId &&
+      isNonEmptyString(data.promptText, 1, 500) &&
+      isBoundedString(data.transcript, 30000) &&
+      data.durationSec is int && data.durationSec >= 1 && data.durationSec <= 1800 &&
+      data.targetDurationSec is int && data.targetDurationSec >= 10 && data.targetDurationSec <= 1500 &&
+      data.wordCount is int && data.wordCount >= 0 && data.wordCount <= 20000 &&
+      data.wpm is int && data.wpm >= 0 && data.wpm <= 600 &&
+      data.fillerCount is int && data.fillerCount >= 0 && data.fillerCount <= 5000 &&
+      data.longestPauseSec is number && data.longestPauseSec >= 0 && data.longestPauseSec <= 1800 &&
+      isValidFramework(data.frameworkUsed) &&
+      data.beatsHit is list && data.beatsHit.size() <= 10 &&
+      data.beatsMissed is list && data.beatsMissed.size() <= 10 &&
+      isBoundedString(data.coachFix, 1000) &&
+      isBoundedString(data.coachExample, 1500) &&
+      data.fluencyScore is int && data.fluencyScore >= -1 && data.fluencyScore <= 100 &&
+      isBoundedString(data.targetFixId, 128) &&
+      data.fixApplied is int && data.fixApplied >= -1 && data.fixApplied <= 1 &&
+      isBoundedString(data.fixEvalNote, 1000) &&
+      data.analysisStatus in ['ok', 'failed'] &&
+      isBoundedString(data.analysisError, 500) &&
+      data.weanStageUsed is int && data.weanStageUsed >= 1 && data.weanStageUsed <= 3 &&
+      data.completed is bool &&
+      isBoundedString(data.createdAtIso, 40) &&
+      data.createdAt is timestamp;
+    }
+
+    function isValidCoachFix(data, userId, fixId) {
+      return data.keys().hasAll([
+        'id',
+        'userId',
+        'sourceRepId',
+        'promptText',
+        'coachFix',
+        'coachExample',
+        'frameworkUsed',
+        'practiceCount',
+        'appliedCount',
+        'lastPracticedAtIso',
+        'lastDrillDurationSec',
+        'lastDrillApplied',
+        'lastDrillFeedback',
+        'resolved',
+        'createdAtIso',
+        'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id',
+        'userId',
+        'sourceRepId',
+        'promptText',
+        'coachFix',
+        'coachExample',
+        'frameworkUsed',
+        'practiceCount',
+        'appliedCount',
+        'lastPracticedAtIso',
+        'lastDrillDurationSec',
+        'lastDrillApplied',
+        'lastDrillFeedback',
+        'resolved',
+        'createdAtIso',
+        'createdAt'
+      ]) &&
+      data.id == fixId &&
+      data.userId == userId &&
+      isBoundedString(data.sourceRepId, 128) &&
+      isNonEmptyString(data.promptText, 1, 500) &&
+      isNonEmptyString(data.coachFix, 1, 1000) &&
+      isBoundedString(data.coachExample, 1500) &&
+      isValidFramework(data.frameworkUsed) &&
+      data.practiceCount is int && data.practiceCount >= 0 && data.practiceCount <= 100000 &&
+      data.appliedCount is int && data.appliedCount >= 0 && data.appliedCount <= 100000 &&
+      isBoundedString(data.lastPracticedAtIso, 40) &&
+      data.lastDrillDurationSec is int && data.lastDrillDurationSec >= 0 && data.lastDrillDurationSec <= 1500 &&
+      data.lastDrillApplied is int && data.lastDrillApplied >= -1 && data.lastDrillApplied <= 1 &&
+      isBoundedString(data.lastDrillFeedback, 1000) &&
+      data.resolved is bool &&
+      isBoundedString(data.createdAtIso, 40) &&
+      data.createdAt is timestamp;
+    }
+
+    function isValidIdea(data, userId, ideaId) {
+      return data.keys().hasAll(['id', 'userId', 'rawText', 'generatedPrompt', 'createdAtIso', 'createdAt']) &&
+      data.keys().hasOnly(['id', 'userId', 'rawText', 'generatedPrompt', 'createdAtIso', 'createdAt']) &&
+      data.id == ideaId &&
+      data.userId == userId &&
+      isNonEmptyString(data.rawText, 1, 1000) &&
+      isNonEmptyString(data.generatedPrompt, 1, 500) &&
+      isBoundedString(data.createdAtIso, 40) &&
+      data.createdAt is timestamp;
+    }
+
+    function isValidScript(data, userId, scriptId) {
+      return data.keys().hasAll([
+        'id',
+        'userId',
+        'title',
+        'content',
+        'wordCount',
+        'estimatedDurationSec',
+        'cueBullets',
+        'bestRecallPct',
+        'attempts',
+        'createdAtIso',
+        'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id',
+        'userId',
+        'title',
+        'content',
+        'wordCount',
+        'estimatedDurationSec',
+        'cueBullets',
+        'bestRecallPct',
+        'attempts',
+        'createdAtIso',
+        'createdAt'
+      ]) &&
+      data.id == scriptId &&
+      data.userId == userId &&
+      isNonEmptyString(data.title, 1, 200) &&
+      isNonEmptyString(data.content, 1, 20000) &&
+      data.wordCount is int && data.wordCount >= 0 && data.wordCount <= 10000 &&
+      data.estimatedDurationSec is int && data.estimatedDurationSec >= 10 && data.estimatedDurationSec <= 1500 &&
+      data.cueBullets is list && data.cueBullets.size() <= 20 &&
+      data.bestRecallPct is int && data.bestRecallPct >= -1 && data.bestRecallPct <= 100 &&
+      data.attempts is int && data.attempts >= 0 && data.attempts <= 100000 &&
+      isBoundedString(data.createdAtIso, 40) &&
+      data.createdAt is timestamp;
+    }
+
+    // ===============================================================
+    // Rules
+    // ===============================================================
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(request.resource.data, userId)
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(request.resource.data, userId)
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'displayName',
+          'currentRung',
+          'weanStage',
+          'weanCleanReps',
+          'streak',
+          'longestStreak',
+          'lastRepDate',
+          'reminderTime',
+          'cameraDefault',
+          'onboarded',
+          'onboardingAnswers',
+          'ladderCounts',
+          'unlockedMilestones',
+          'celebratedMilestones',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(userId) && isOwner(userId);
+
+      match /private/{docId} {
+        allow get: if isValidId(userId) && docId == 'account' && isOwner(userId);
+        allow list: if false;
+        allow create: if isValidId(userId)
+          && docId == 'account'
+          && isOwner(userId)
+          && isValidAccountPrivate(request.resource.data, userId)
+          && request.resource.data.updatedAt == request.time;
+        allow update: if isValidId(userId)
+          && docId == 'account'
+          && isOwner(userId)
+          && isValidAccountPrivate(request.resource.data, userId)
+          && request.resource.data.uid == resource.data.uid
+          && request.resource.data.updatedAt == request.time
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['email', 'updatedAt']);
+        allow delete: if isValidId(userId) && docId == 'account' && isOwner(userId);
+      }
+
+      match /reps/{repId} {
+        allow get: if isValidId(userId) && isValidId(repId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.userId == userId;
+        allow create: if isValidId(userId)
+          && isValidId(repId)
+          && isOwner(userId)
+          && isValidRep(request.resource.data, userId, repId)
+          && request.resource.data.createdAt == request.time;
+        allow update: if isValidId(userId)
+          && isValidId(repId)
+          && isOwner(userId)
+          && isValidRep(request.resource.data, userId, repId)
+          && request.resource.data.id == resource.data.id
+          && request.resource.data.userId == resource.data.userId
+          && request.resource.data.createdAt == resource.data.createdAt
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'promptText',
+            'transcript',
+            'wordCount',
+            'wpm',
+            'fillerCount',
+            'beatsHit',
+            'beatsMissed',
+            'coachFix',
+            'coachExample',
+            'fluencyScore',
+            'fixApplied',
+            'fixEvalNote',
+            'analysisStatus',
+            'analysisError'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(repId) && isOwner(userId);
+      }
+
+      match /coachFixes/{fixId} {
+        allow get: if isValidId(userId) && isValidId(fixId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.userId == userId;
+        allow create: if isValidId(userId)
+          && isValidId(fixId)
+          && isOwner(userId)
+          && isValidCoachFix(request.resource.data, userId, fixId)
+          && request.resource.data.createdAt == request.time;
+        allow update: if isValidId(userId)
+          && isValidId(fixId)
+          && isOwner(userId)
+          && isValidCoachFix(request.resource.data, userId, fixId)
+          && request.resource.data.id == resource.data.id
+          && request.resource.data.userId == resource.data.userId
+          && request.resource.data.createdAt == resource.data.createdAt
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'practiceCount',
+            'appliedCount',
+            'lastPracticedAtIso',
+            'lastDrillDurationSec',
+            'lastDrillApplied',
+            'lastDrillFeedback',
+            'resolved'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(fixId) && isOwner(userId);
+      }
+
+      match /ideas/{ideaId} {
+        allow get: if isValidId(userId) && isValidId(ideaId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.userId == userId;
+        allow create: if isValidId(userId)
+          && isValidId(ideaId)
+          && isOwner(userId)
+          && isValidIdea(request.resource.data, userId, ideaId)
+          && request.resource.data.createdAt == request.time;
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(ideaId) && isOwner(userId);
+      }
+
+      match /scripts/{scriptId} {
+        allow get: if isValidId(userId) && isValidId(scriptId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.userId == userId;
+        allow create: if isValidId(userId)
+          && isValidId(scriptId)
+          && isOwner(userId)
+          && isValidScript(request.resource.data, userId, scriptId)
+          && request.resource.data.createdAt == request.time;
+        allow update: if isValidId(userId)
+          && isValidId(scriptId)
+          && isOwner(userId)
+          && isValidScript(request.resource.data, userId, scriptId)
+          && request.resource.data.id == resource.data.id
+          && request.resource.data.userId == resource.data.userId
+          && request.resource.data.createdAt == resource.data.createdAt
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['bestRecallPct', 'attempts']);
+        allow delete: if isValidId(userId) && isValidId(scriptId) && isOwner(userId);
+      }
+    }
+
+    // Default deny for everything else
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
