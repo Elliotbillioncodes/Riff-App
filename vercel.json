@@ -1,0 +1,8 @@
+{
+  "rewrites": [
+    {
+      "source": "/api/:path*",
+      "destination": "https://riff-app-production-52b4ec08.up.railway.app/api/:path*"
+    }
+  ]
+}
