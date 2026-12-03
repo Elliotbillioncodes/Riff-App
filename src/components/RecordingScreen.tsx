@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Camera, CameraOff, Check, ChevronDown, ChevronUp, Loader2, Pause, Pencil, Play, RefreshCw, RotateCcw, Shuffle, Sparkles, Square, Target, X } from 'lucide-react';
 import { condenseScriptBullets, submitRep, updateWeanStage } from '../lib/api';
-import { downsamplePeaks, formatTime, getSupportedAudioMimeType } from '../lib/audio';
+import { downsamplePeaks, formatTime, getSupportedAudioMimeType, getSupportedVideoMimeType } from '../lib/audio';
 import { IMPROMPTU_DECK_CARDS, RUNG_CONFIG, type DeckTopic } from '../lib/constants';
+import { clearLatestRepVideo, saveLatestRepVideo } from '../lib/ephemeralMediaDb';
 import { removePendingUpload, savePendingUpload } from '../lib/pendingUploadDb';
 import type { CoachFixItem, DashboardState, FrameworkId, RepRecord, ScriptItem, UserProfile } from '../types';
 
@@ -211,6 +212,9 @@ export function RecordingScreen({
   const cameraStreamRef = useRef<MediaStream | null>(null);
   const audioStreamRef = useRef<MediaStream | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
+  const videoRecorderRef = useRef<MediaRecorder | null>(null);
+  const videoStopPromiseRef = useRef<Promise<{ blob: Blob; mimeType: string } | null> | null>(null);
+  const pendingVideoRef = useRef<{ blob: Blob; mimeType: string } | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const rafRef = useRef<number | null>(null);
   const timerRef = useRef<number | null>(null);
@@ -272,6 +276,18 @@ export function RecordingScreen({
     let active = true;
     async function syncCamera() {
       if (cameraOn) {
+        if (cameraStreamRef.current) {
+          const hasLiveTrack = cameraStreamRef.current
+            .getVideoTracks()
+            .some((t) => t.readyState === 'live');
+          if (hasLiveTrack) {
+            if (videoRef.current && videoRef.current.srcObject !== cameraStreamRef.current) {
+              videoRef.current.srcObject = cameraStreamRef.current;
+            }
+            return;
+          }
+        }
+        if (phase !== 'ready') return;
         try {
           const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' } });
           if (!active) {
@@ -295,7 +311,7 @@ export function RecordingScreen({
     return () => {
       active = false;
     };
-  }, [cameraOn]);
+  }, [cameraOn, phase]);
 
   useEffect(() => {
     if (phase !== 'ready') {
@@ -347,6 +363,15 @@ export function RecordingScreen({
         // ignore
       }
     }
+    if (videoRecorderRef.current && videoRecorderRef.current.state !== 'inactive') {
+      try {
+        videoRecorderRef.current.stop();
+      } catch {
+        // ignore
+      }
+    }
+    videoRecorderRef.current = null;
+    videoStopPromiseRef.current = null;
     if (audioStreamRef.current) {
       audioStreamRef.current.getTracks().forEach((t) => t.stop());
       audioStreamRef.current = null;
@@ -385,6 +410,45 @@ export function RecordingScreen({
     }
   };
 
+  const stopVideoRecorder = async (): Promise<{ blob: Blob; mimeType: string } | null> => {
+    const vRec = videoRecorderRef.current;
+    const promise = videoStopPromiseRef.current;
+    if (vRec && vRec.state !== 'inactive') {
+      try {
+        vRec.stop();
+      } catch {
+        // ignore
+      }
+    }
+    videoRecorderRef.current = null;
+    videoStopPromiseRef.current = null;
+    if (!promise) return null;
+    try {
+      return await Promise.race([
+        promise,
+        new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 2500)),
+      ]);
+    } catch {
+      return null;
+    }
+  };
+
+  const persistOrClearLatestVideo = async (repId: string) => {
+    const captured = pendingVideoRef.current;
+    pendingVideoRef.current = null;
+    if (captured && captured.blob.size >= 256) {
+      await saveLatestRepVideo({
+        userId: user.id,
+        repId,
+        blob: captured.blob,
+        mimeType: captured.mimeType,
+        savedAtIso: new Date().toISOString(),
+      }).catch(() => {});
+    } else {
+      await clearLatestRepVideo(user.id).catch(() => {});
+    }
+  };
+
   const handleRetryPendingUpload = async () => {
     const payload = pendingSubmissionRef.current;
     if (!payload) return;
@@ -393,6 +457,7 @@ export function RecordingScreen({
     try {
       const res = await submitRep(payload);
       await removePendingUpload(payload.clientRequestId);
+      await persistOrClearLatestVideo(res.rep.id);
       pendingSubmissionRef.current = null;
       setHasPendingRetry(false);
       onCompleteRep(res.rep, res.dashboard);
@@ -405,6 +470,8 @@ export function RecordingScreen({
   const beginRecording = async () => {
     setMicError(null);
     pendingSubmissionRef.current = null;
+    pendingVideoRef.current = null;
+    videoStopPromiseRef.current = null;
     setHasPendingRetry(false);
     discardAndResetRef.current = false;
     isPausedRef.current = false;
@@ -461,9 +528,49 @@ export function RecordingScreen({
         if (ev.data.size > 0) chunks.push(ev.data);
       };
 
+      // Optional combined video+audio local recorder when camera is active
+      videoRecorderRef.current = null;
+      videoStopPromiseRef.current = null;
+      if (cameraOn && cameraStreamRef.current) {
+        const liveVideoTracks = cameraStreamRef.current
+          .getVideoTracks()
+          .filter((t) => t.readyState === 'live');
+        if (liveVideoTracks.length > 0) {
+          try {
+            const combinedStream = new MediaStream([
+              ...liveVideoTracks,
+              ...stream.getAudioTracks(),
+            ]);
+            const preferredVideoMime = getSupportedVideoMimeType();
+            const vRec = preferredVideoMime
+              ? new MediaRecorder(combinedStream, { mimeType: preferredVideoMime })
+              : new MediaRecorder(combinedStream);
+            const videoChunks: BlobPart[] = [];
+            vRec.ondataavailable = (ev) => {
+              if (ev.data.size > 0) videoChunks.push(ev.data);
+            };
+            videoStopPromiseRef.current = new Promise((resolve) => {
+              vRec.onstop = () => {
+                const actualVideoMime = vRec.mimeType || preferredVideoMime || 'video/webm';
+                const vBlob = new Blob(videoChunks, { type: actualVideoMime });
+                resolve(vBlob.size >= 256 ? { blob: vBlob, mimeType: actualVideoMime } : null);
+              };
+              vRec.onerror = () => resolve(null);
+            });
+            videoRecorderRef.current = vRec;
+          } catch {
+            videoRecorderRef.current = null;
+            videoStopPromiseRef.current = null;
+          }
+        }
+      }
+
       recorder.onstop = async () => {
         if (rafRef.current) cancelAnimationFrame(rafRef.current);
         if (timerRef.current) window.clearInterval(timerRef.current);
+
+        // Stop & flush combined video+audio recorder before stopping hardware tracks
+        const capturedVideo = await stopVideoRecorder();
 
         if (audioStreamRef.current) {
           audioStreamRef.current.getTracks().forEach((t) => t.stop());
@@ -472,6 +579,7 @@ export function RecordingScreen({
         if (cameraStreamRef.current) {
           cameraStreamRef.current.getTracks().forEach((t) => t.stop());
           cameraStreamRef.current = null;
+          if (videoRef.current) videoRef.current.srcObject = null;
         }
         if (audioCtxRef.current && audioCtxRef.current.state !== 'closed') {
           audioCtxRef.current.close().catch(() => {});
@@ -480,6 +588,7 @@ export function RecordingScreen({
 
         if (discardAndResetRef.current) {
           discardAndResetRef.current = false;
+          pendingVideoRef.current = null;
           samplesRef.current = [];
           silenceStartMsRef.current = null;
           longestPauseMsRef.current = 0;
@@ -511,12 +620,14 @@ export function RecordingScreen({
         pauseStartMsRef.current = null;
 
         if (blob.size < 128) {
+          pendingVideoRef.current = null;
           setMicError('No audio was captured from your microphone. Check your mic input and try again.');
           setTimeLeft(targetSec);
           setPhase('ready');
           return;
         }
 
+        pendingVideoRef.current = capturedVideo;
         setPhase('analyzing');
         try {
           const peaks = downsamplePeaks(samplesRef.current, 64);
@@ -561,6 +672,7 @@ export function RecordingScreen({
           pendingSubmissionRef.current = payload;
           const res = await submitRep(payload);
           await removePendingUpload(payload.clientRequestId);
+          await persistOrClearLatestVideo(res.rep.id);
           pendingSubmissionRef.current = null;
           setHasPendingRetry(false);
           onCompleteRep(res.rep, res.dashboard);
@@ -578,6 +690,14 @@ export function RecordingScreen({
       startMsRef.current = Date.now();
       setTimeLeft(targetSec);
       recorder.start(250);
+      if (videoRecorderRef.current) {
+        try {
+          videoRecorderRef.current.start(250);
+        } catch {
+          videoRecorderRef.current = null;
+          videoStopPromiseRef.current = null;
+        }
+      }
       setPhase('recording');
 
       const PEAK_STEP_MS = 80;
@@ -710,12 +830,16 @@ export function RecordingScreen({
 
   const handleTogglePause = () => {
     const rec = recorderRef.current;
+    const vRec = videoRecorderRef.current;
     if (!rec || rec.state === 'inactive') return;
 
     if (!isPausedRef.current) {
       try {
         if (typeof rec.pause === 'function' && rec.state === 'recording') {
           rec.pause();
+        }
+        if (vRec && typeof vRec.pause === 'function' && vRec.state === 'recording') {
+          vRec.pause();
         }
       } catch {
         // Fallback if browser omits pause
@@ -732,6 +856,9 @@ export function RecordingScreen({
       try {
         if (typeof rec.resume === 'function' && rec.state === 'paused') {
           rec.resume();
+        }
+        if (vRec && typeof vRec.resume === 'function' && vRec.state === 'paused') {
+          vRec.resume();
         }
       } catch {
         // Fallback if browser omits resume
@@ -883,9 +1010,13 @@ export function RecordingScreen({
         <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
+            disabled={phase !== 'ready'}
             onClick={() => setCameraOn((v) => !v)}
             aria-label={cameraOn ? 'Turn camera off' : 'Turn camera on'}
-            className={`min-h-[44px] min-w-[44px] px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+            title={phase !== 'ready' ? 'Camera setting locked during rep' : undefined}
+            className={`min-h-[44px] min-w-[44px] px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 transition-colors ${
+              phase !== 'ready' ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
+            } ${
               cameraOn
                 ? 'bg-[#1D1D22] border-[#1CB0F6]/50 text-[#1CB0F6]'
                 : 'bg-[#16161A] border-white/10 text-[#A1A1AA] hover:text-[#F4F4F6]'
@@ -928,14 +1059,21 @@ export function RecordingScreen({
         ) : (
           <>
             {cameraOn && (
-              <div className="w-full max-w-xs aspect-video rounded-2xl overflow-hidden bg-[#16161A] border border-white/10 mb-6">
-                <video
-                  ref={videoRef}
-                  autoPlay
-                  muted
-                  playsInline
-                  className="w-full h-full object-cover scale-x-[-1]"
-                />
+              <div className="w-full max-w-xs mb-6 space-y-2">
+                <div className="w-full aspect-video rounded-2xl overflow-hidden bg-[#16161A] border border-white/10">
+                  <video
+                    ref={videoRef}
+                    autoPlay
+                    muted
+                    playsInline
+                    className="w-full h-full object-cover scale-x-[-1]"
+                  />
+                </div>
+                {phase === 'ready' && (
+                  <p className="text-[11px] text-[#71717A] text-center leading-snug">
+                    Video + audio records locally so you can watch or download it — auto-deletes on your next rep.
+                  </p>
+                )}
               </div>
             )}
 

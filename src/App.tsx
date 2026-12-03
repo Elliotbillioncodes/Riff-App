@@ -3,8 +3,10 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { BarChart3, FileText, Lightbulb, Mic, Settings, Target } from 'lucide-react';
 import {
   fetchDashboard,
+  getAuthToken,
   initSession,
   logoutSession,
+  registerSessionRefreshHook,
   restoreFromCloudSnapshot,
   signInWithFirebaseToken,
   submitRep,
@@ -14,6 +16,7 @@ import {
   removePendingUpload,
   type PendingRepUploadRecord,
 } from './lib/pendingUploadDb';
+import { clearLatestRepVideo } from './lib/ephemeralMediaDb';
 import { checkAndTriggerDailyReminder } from './lib/notifications';
 import { IMPROMPTU_DECK_CARDS, type DeckTopic } from './lib/constants';
 import {
@@ -185,6 +188,21 @@ export default function App() {
   };
 
   useEffect(() => {
+    registerSessionRefreshHook(async () => {
+      try {
+        const fbUser = auth?.currentUser;
+        if (fbUser && fbUser.emailVerified) {
+          const idToken = await fbUser.getIdToken(true);
+          await signInWithFirebaseToken(idToken);
+          return getAuthToken();
+        }
+        await initSession();
+        return getAuthToken();
+      } catch {
+        return null;
+      }
+    });
+
     void loadSession();
     const unsub = subscribeToAuth((fbUser) => {
       if (fbUser && fbUser.emailVerified) {
@@ -193,7 +211,10 @@ export default function App() {
         syncedUidRef.current = null;
       }
     });
-    return () => unsub();
+    return () => {
+      unsub();
+      registerSessionRefreshHook(null);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -228,6 +249,7 @@ export default function App() {
     try {
       const res = await submitRep(item);
       await removePendingUpload(item.clientRequestId);
+      await clearLatestRepVideo(item.userId).catch(() => {});
       setPendingUploads((prev) => prev.filter((p) => p.clientRequestId !== item.clientRequestId));
       applyDashboard(res.dashboard);
       setActiveFeedbackRep(res.rep);

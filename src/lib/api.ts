@@ -23,6 +23,12 @@ function writeStoredToken(token: string | null) {
 }
 
 let inMemoryToken: string | null = typeof window !== 'undefined' ? readStoredToken() : null;
+let sessionRefreshHook: (() => Promise<string | null>) | null = null;
+let inFlightRefresh: Promise<string | null> | null = null;
+
+export function registerSessionRefreshHook(hook: (() => Promise<string | null>) | null) {
+  sessionRefreshHook = hook;
+}
 
 export function setAuthToken(token: string | null) {
   inMemoryToken = token;
@@ -35,7 +41,7 @@ export function getAuthToken(): string | null {
   return inMemoryToken;
 }
 
-async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+async function rawApiFetch<T>(path: string, init: RequestInit = {}): Promise<{ res: Response; data: Record<string, unknown> }> {
   const headers = new Headers(init.headers);
   headers.set('X-Requested-With', 'XMLHttpRequest');
   const isFormData = typeof FormData !== 'undefined' && init.body instanceof FormData;
@@ -52,32 +58,88 @@ async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
     credentials: 'include',
   });
 
-  const data = await res.json().catch(() => ({}));
+  const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  return { res, data };
+}
+
+async function refreshSessionToken(): Promise<string | null> {
+  if (inFlightRefresh) return inFlightRefresh;
+  inFlightRefresh = (async () => {
+    try {
+      if (sessionRefreshHook) {
+        return await sessionRefreshHook();
+      }
+      const res = await rawApiFetch<{ token: string; dashboard: DashboardState }>('/api/session', {
+        method: 'POST',
+      });
+      if (res.res.ok && typeof res.data.token === 'string') {
+        setAuthToken(res.data.token);
+        return res.data.token;
+      }
+      return null;
+    } catch {
+      return null;
+    } finally {
+      inFlightRefresh = null;
+    }
+  })();
+  return inFlightRefresh;
+}
+
+async function apiFetch<T>(path: string, init: RequestInit = {}, allowAuthRetry = true): Promise<T> {
+  let { res, data } = await rawApiFetch<T>(path, init);
+
+  if (
+    res.status === 401 &&
+    allowAuthRetry &&
+    !path.startsWith('/api/session')
+  ) {
+    const refreshedToken = await refreshSessionToken();
+    if (refreshedToken) {
+      const retryHeaders = new Headers(init.headers);
+      retryHeaders.set('Authorization', `Bearer ${refreshedToken}`);
+      ({ res, data } = await rawApiFetch<T>(path, {
+        ...init,
+        headers: retryHeaders,
+      }));
+    }
+  }
+
   if (!res.ok) {
-    const err = new Error(data.error || `Request failed (${res.status})`) as Error & {
+    const err = new Error(
+      typeof data.error === 'string' && data.error ? data.error : `Request failed (${res.status})`
+    ) as Error & {
       status?: number;
       code?: string;
     };
     err.status = res.status;
-    err.code = data.code;
+    err.code = typeof data.code === 'string' ? data.code : undefined;
     throw err;
   }
   return data as T;
 }
 
 export async function initSession() {
-  const res = await apiFetch<{ token: string; dashboard: DashboardState }>('/api/session', {
-    method: 'POST',
-  });
+  const res = await apiFetch<{ token: string; dashboard: DashboardState }>(
+    '/api/session',
+    {
+      method: 'POST',
+    },
+    false
+  );
   setAuthToken(res.token);
   return res.dashboard;
 }
 
 export async function signInWithFirebaseToken(idToken: string) {
-  const res = await apiFetch<{ token: string; dashboard: DashboardState }>('/api/session/firebase', {
-    method: 'POST',
-    body: JSON.stringify({ idToken }),
-  });
+  const res = await apiFetch<{ token: string; dashboard: DashboardState }>(
+    '/api/session/firebase',
+    {
+      method: 'POST',
+      body: JSON.stringify({ idToken }),
+    },
+    false
+  );
   setAuthToken(res.token);
   return res.dashboard;
 }
@@ -96,9 +158,13 @@ export async function restoreFromCloudSnapshot(snapshot: {
 }
 
 export async function logoutSession() {
-  await apiFetch<{ ok: boolean }>('/api/session/logout', {
-    method: 'POST',
-  }).catch(() => {});
+  await apiFetch<{ ok: boolean }>(
+    '/api/session/logout',
+    {
+      method: 'POST',
+    },
+    false
+  ).catch(() => {});
   setAuthToken(null);
 }
 

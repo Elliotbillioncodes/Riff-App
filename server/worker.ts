@@ -11,6 +11,7 @@ import {
   logRepEvent,
   mapRepRow,
   mapUserRow,
+  prunePreviousRepAudioForUser,
   upsertCoachFixFromRep,
 } from './db.ts';
 import { TRANSCODED_AUDIO_FORMAT, TRANSCODED_AUDIO_MIME, transcodeToWav16kMono } from './audio.ts';
@@ -201,6 +202,13 @@ async function runTranscriptionStage(repId: string) {
         fix_eval_note = ''
        WHERE id = ?`
     ).run(toFriendlyTranscriptionError(meta.message), repId);
+
+    const latestRow = db
+      .prepare(`SELECT id FROM reps WHERE user_id = ? ORDER BY created_at DESC LIMIT 1`)
+      .get(String(row.user_id)) as { id: string } | undefined;
+    if (latestRow) {
+      prunePreviousRepAudioForUser(String(row.user_id), latestRow.id);
+    }
     return false;
   }
 }
@@ -508,6 +516,13 @@ function runFinalizeStage(repId: string) {
   });
 
   tx();
+
+  const latestRow = db
+    .prepare(`SELECT id FROM reps WHERE user_id = ? ORDER BY created_at DESC LIMIT 1`)
+    .get(userId) as { id: string } | undefined;
+  if (latestRow) {
+    prunePreviousRepAudioForUser(userId, latestRow.id);
+  }
 }
 
 export async function processRepJob(repId: string): Promise<void> {

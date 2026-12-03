@@ -1,10 +1,15 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { Check, ChevronDown, ChevronUp, Circle, Loader2, Pause, Pencil, RefreshCw, RotateCcw, Target, Timer, Volume2, X } from 'lucide-react';
+import { Check, ChevronDown, ChevronUp, Circle, Download, Loader2, Pause, Pencil, RefreshCw, RotateCcw, Target, Timer, Video, Volume2, X } from 'lucide-react';
 import { fetchAuthenticatedAudioBlobUrl, fetchDashboard, getRep, retryRepAnalysis, retryRepFeedback, updateRepTopic } from '../lib/api';
 import { FILLER_WORDS_REGEX, FRAMEWORKS } from '../lib/constants';
 import { formatTime } from '../lib/audio';
+import { getLatestRepVideo } from '../lib/ephemeralMediaDb';
 import type { CoachFixItem, DashboardState, RepPipelineStatus, RepRecord } from '../types';
 import { WaveformPlayer, type AudioSeekRequest } from './WaveformPlayer';
+
+function extensionForVideoMime(mime: string): string {
+  return mime.toLowerCase().includes('mp4') ? 'mp4' : 'webm';
+}
 
 function isPipelineActive(status: RepPipelineStatus | undefined): boolean {
   return status === 'RECORDED' || status === 'UPLOADED' || status === 'TRANSCRIBED' || status === 'COACHED';
@@ -80,8 +85,10 @@ export function FeedbackScreen({
   const [ttsLoading, setTtsLoading] = useState(false);
   const [ttsPlaying, setTtsPlaying] = useState(false);
   const [ttsError, setTtsError] = useState<string | null>(null);
+  const [videoRecord, setVideoRecord] = useState<{ blobUrl: string; mimeType: string } | null>(null);
   const ttsAudioRef = useRef<HTMLAudioElement | null>(null);
   const ttsBlobUrlRef = useRef<string | null>(null);
+  const videoBlobUrlRef = useRef<string | null>(null);
 
   const isProcessing = isPipelineActive(rep.status);
   const isTranscribing = rep.status === 'RECORDED' || rep.status === 'UPLOADED';
@@ -109,6 +116,30 @@ export function FeedbackScreen({
   }, [rep.id, rep.prompt_text, rep.coach_example]);
 
   useEffect(() => {
+    let cancelled = false;
+    if (videoBlobUrlRef.current) {
+      URL.revokeObjectURL(videoBlobUrlRef.current);
+      videoBlobUrlRef.current = null;
+    }
+    setVideoRecord(null);
+
+    void getLatestRepVideo(rep.user_id, rep.id).then((rec) => {
+      if (cancelled || !rec) return;
+      const blobUrl = URL.createObjectURL(rec.blob);
+      videoBlobUrlRef.current = blobUrl;
+      setVideoRecord({ blobUrl, mimeType: rec.mimeType });
+    });
+
+    return () => {
+      cancelled = true;
+      if (videoBlobUrlRef.current) {
+        URL.revokeObjectURL(videoBlobUrlRef.current);
+        videoBlobUrlRef.current = null;
+      }
+    };
+  }, [rep.id, rep.user_id]);
+
+  useEffect(() => {
     return () => {
       if (ttsAudioRef.current) {
         ttsAudioRef.current.pause();
@@ -117,6 +148,10 @@ export function FeedbackScreen({
       if (ttsBlobUrlRef.current) {
         URL.revokeObjectURL(ttsBlobUrlRef.current);
         ttsBlobUrlRef.current = null;
+      }
+      if (videoBlobUrlRef.current) {
+        URL.revokeObjectURL(videoBlobUrlRef.current);
+        videoBlobUrlRef.current = null;
       }
     };
   }, []);
@@ -329,15 +364,67 @@ export function FeedbackScreen({
         )}
       </div>
 
-      {/* Audio Playback with Filler Highlights */}
-      <WaveformPlayer
-        audioUrl={rep.audio_url}
-        peaks={rep.waveform_peaks}
-        durationSec={rep.duration_sec}
-        fillerList={rep.filler_list}
-        seekRequest={seekRequest}
-        downloadFileName={`riff-${rep.id.slice(0, 8)}`}
-      />
+      {/* Optional Temporary Video (with audio) Playback & Combined Download */}
+      {videoRecord && (
+        <div className="bg-[#16161A] border border-white/[0.08] rounded-2xl p-4 sm:p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2 min-w-0">
+              <Video className="w-4 h-4 text-[#1CB0F6] shrink-0" />
+              <div className="min-w-0">
+                <div className="text-xs font-medium text-[#F4F4F6]">
+                  Video with audio
+                </div>
+                <div className="text-[11px] text-[#71717A]">
+                  Saved in this browser only · Auto-deletes when you take a new rep
+                </div>
+              </div>
+            </div>
+            <a
+              href={videoRecord.blobUrl}
+              download={`riff-${rep.id.slice(0, 8)}-video.${extensionForVideoMime(videoRecord.mimeType)}`}
+              className="min-h-[36px] px-3.5 rounded-xl bg-[#1CB0F6] text-[#0E0E10] text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-[#49C3FF] transition-colors whitespace-nowrap"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Download video (with audio)</span>
+            </a>
+          </div>
+          <div className="rounded-xl overflow-hidden bg-black border border-white/[0.06]">
+            <video
+              controls
+              playsInline
+              src={videoRecord.blobUrl}
+              className="w-full max-h-[340px] object-contain"
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Audio Playback with Filler Highlights & Separate Audio Download */}
+      {rep.audio_url ? (
+        <WaveformPlayer
+          audioUrl={rep.audio_url}
+          peaks={rep.waveform_peaks}
+          durationSec={rep.duration_sec}
+          fillerList={rep.filler_list}
+          seekRequest={seekRequest}
+          label={videoRecord ? 'Audio track only' : undefined}
+          downloadFileName={`riff-${rep.id.slice(0, 8)}-audio`}
+        />
+      ) : (
+        <div className="bg-[#16161A] border border-white/[0.08] rounded-2xl px-5 py-4 flex items-center justify-between gap-3">
+          <div className="space-y-0.5">
+            <div className="text-xs font-medium text-[#E4E4E7]">
+              Audio deleted after newer rep
+            </div>
+            <p className="text-xs text-[#71717A]">
+              Only your feedback, transcript, and fluency metrics are kept to save space.
+            </p>
+          </div>
+          <span className="font-mono text-xs text-[#A1A1AA] shrink-0">
+            {formatTime(rep.duration_sec)}
+          </span>
+        </div>
+      )}
 
       {/* Top-line Metrics */}
       <div className={`grid grid-cols-2 ${rep.script_recall ? 'sm:grid-cols-5' : 'sm:grid-cols-4'} gap-3`}>

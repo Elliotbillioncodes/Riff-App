@@ -25,6 +25,7 @@ export function OnboardingScreen({
   const [selectedGoals, setSelectedGoals] = useState<string[]>(['Speak without a script']);
   const [startingRung, setStartingRung] = useState<number>(3);
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const prefersReducedMotion = useReducedMotion();
 
   // Step 3 mic test state
@@ -44,28 +45,55 @@ export function OnboardingScreen({
   const samplesRef = useRef<number[]>([]);
   const startMsRef = useRef<number>(0);
 
+  function stopAllStreams() {
+    try {
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    } catch {
+      // ignore
+    }
+    try {
+      if (timerRef.current) window.clearInterval(timerRef.current);
+      timerRef.current = null;
+    } catch {
+      // ignore
+    }
+    try {
+      if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+        recorderRef.current.stop();
+      }
+    } catch {
+      // ignore recorder state errors
+    }
+    try {
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((t) => t.stop());
+        streamRef.current = null;
+      }
+    } catch {
+      // ignore
+    }
+    try {
+      if (audioCtxRef.current && audioCtxRef.current.state !== 'closed') {
+        audioCtxRef.current.close().catch(() => {});
+        audioCtxRef.current = null;
+      }
+    } catch {
+      // ignore
+    }
+  }
+
   useEffect(() => {
     return () => {
       stopAllStreams();
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
       if (testAudioUrl) URL.revokeObjectURL(testAudioUrl);
     };
   }, [testAudioUrl]);
-
-  function stopAllStreams() {
-    if (rafRef.current) cancelAnimationFrame(rafRef.current);
-    if (timerRef.current) window.clearInterval(timerRef.current);
-    if (recorderRef.current && recorderRef.current.state !== 'inactive') {
-      recorderRef.current.stop();
-    }
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((t) => t.stop());
-      streamRef.current = null;
-    }
-    if (audioCtxRef.current && audioCtxRef.current.state !== 'closed') {
-      audioCtxRef.current.close().catch(() => {});
-      audioCtxRef.current = null;
-    }
-  }
 
   const toggleGoal = (goal: string) => {
     setSelectedGoals((prev) =>
@@ -75,6 +103,7 @@ export function OnboardingScreen({
 
   const handleFinish = async (skip = false) => {
     stopAllStreams();
+    setSaveError(null);
     setSaving(true);
     try {
       const dashboard = await saveOnboarding(
@@ -82,7 +111,12 @@ export function OnboardingScreen({
         skip ? 3 : startingRung
       );
       onComplete(dashboard);
-    } catch {
+    } catch (err) {
+      setSaveError(
+        err instanceof Error && err.message
+          ? err.message
+          : 'Could not enter the gym right now. Please try again.'
+      );
       setSaving(false);
     }
   };
@@ -452,12 +486,12 @@ export function OnboardingScreen({
               )}
             </motion.div>
           )}
-          {authError && (
-            <p role="alert" className="mt-4 text-xs text-rose-400 text-center">
-              {authError}
-            </p>
-          )}
         </AnimatePresence>
+        {(saveError || authError) && (
+          <p role="alert" className="mt-4 text-xs text-rose-400 text-center">
+            {saveError || authError}
+          </p>
+        )}
       </main>
 
       {/* Pinned Bottom Action Bar */}

@@ -21,6 +21,7 @@ import {
   logRepEvent,
   mapRepRow,
   mapUserRow,
+  prunePreviousRepAudioForUser,
 } from './server/db.ts';
 import { acknowledgeStreakMilestone } from './server/streak.ts';
 import {
@@ -808,6 +809,7 @@ async function startServer() {
       return;
     }
 
+    prunePreviousRepAudioForUser(user.id, repId);
     enqueueRepJob(repId);
 
     const savedRepRow = db.prepare('SELECT * FROM reps WHERE id = ?').get(repId) as Record<string, unknown>;

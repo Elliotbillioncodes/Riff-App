@@ -362,7 +362,7 @@ export function WaveformPlayer({
                   className="text-[#A1A1AA] hover:text-[#1CB0F6] inline-flex items-center gap-1 shrink-0 transition-colors"
                 >
                   <Download className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Save audio</span>
+                  <span>Save audio</span>
                 </a>
               )}
             </div>

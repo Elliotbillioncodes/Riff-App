@@ -896,3 +896,41 @@ export function buildDashboardState(userId: string): DashboardState {
     reps: visibleReps,
   };
 }
+
+export function prunePreviousRepAudioForUser(userId: string, keepRepId: string) {
+  const rows = db
+    .prepare(
+      `SELECT id, audio_path, raw_audio_path, wav_audio_path
+       FROM reps
+       WHERE user_id = ?
+         AND id != ?
+         AND status IN ('DONE', 'FAILED')
+         AND (audio_path IS NOT NULL OR raw_audio_path IS NOT NULL OR wav_audio_path IS NOT NULL)`
+    )
+    .all(userId, keepRepId) as {
+    id: string;
+    audio_path: string | null;
+    raw_audio_path: string | null;
+    wav_audio_path: string | null;
+  }[];
+
+  for (const row of rows) {
+    for (const candidate of [row.audio_path, row.raw_audio_path, row.wav_audio_path]) {
+      if (!candidate) continue;
+      try {
+        const safeName = path.basename(candidate);
+        const resolved = path.resolve(UPLOADS_DIR, safeName);
+        if (resolved.startsWith(UPLOADS_DIR + path.sep) && fs.existsSync(resolved)) {
+          fs.unlinkSync(resolved);
+        }
+      } catch {
+        // ignore cleanup errors
+      }
+    }
+
+    db.prepare(
+      `UPDATE reps SET audio_path = NULL, raw_audio_path = NULL, wav_audio_path = NULL WHERE id = ? AND user_id = ?`
+    ).run(row.id, userId);
+  }
+}
+
